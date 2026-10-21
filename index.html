@@ -1,0 +1,464 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>荒野の王 砲台割り振り</title>
+<style>
+:root{--bg:#14161a;--card:#1e2128;--line:#343944;--tx:#e8eaee;--mu:#9aa1ad;--ac:#7cc4ff;--wn:#ff7b7b;--ok:#7be0a0}
+*{box-sizing:border-box}
+body{margin:0;padding:12px;background:var(--bg);color:var(--tx);font:14px/1.5 -apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;max-width:1100px;margin:0 auto}
+h1{font-size:20px;margin:6px 0 12px}
+h2{font-size:16px;margin:0 0 8px;color:var(--ac)}
+h3{font-size:16px;margin:0 0 6px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:12px}
+textarea{width:100%;min-height:120px;background:#0f1114;color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:8px;font-size:16px}
+select,input[type=number]{background:#0f1114;color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:4px;font-size:16px;max-width:100%}
+input[type=number]{width:120px}
+button{background:var(--ac);color:#06223a;border:0;border-radius:6px;padding:8px 14px;font-weight:700;font-size:14px;cursor:pointer;margin:4px 4px 4px 0}
+button.sub{background:#3a4150;color:var(--tx)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px}
+.grid label{display:block;font-size:12px;color:var(--mu)}
+.grid select{width:100%}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:12.5px}
+th,td{border-bottom:1px solid var(--line);padding:4px 6px;text-align:left;white-space:nowrap}
+th{color:var(--mu);font-weight:600}
+.warn{color:var(--wn)}.ok{color:var(--ok)}.mu{color:var(--mu)}
+.cap td{background:#26303d}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.tag{display:inline-block;padding:0 6px;border-radius:4px;background:#3a4150;font-size:11px}
+</style>
+</head>
+<body>
+<h1>荒野の王 砲台割り振り</h1>
+
+<div class="card">
+  <h2>1. スプレッドシートを読み込む</h2>
+  <p class="mu">スプレッドシートを全部選んでコピー → ここに貼り付け。またはCSVファイルを選んでください。1行目はヘッダー行にしてください。</p>
+  <textarea id="paste" placeholder="ここに貼り付け"></textarea>
+  <div class="row">
+    <input type="file" id="file" accept=".csv,.tsv,.txt">
+    <button id="btnLoad">読み込む</button>
+  </div>
+</div>
+
+<div class="card" id="s2" hidden>
+  <h2>2. 列の対応と設定</h2>
+  <p class="mu">自動で当てはめました。違っていたら直してください。ファイター・シューター・ライダーのチェックボックスは、3列に分かれていても、1列にまとまっていても読めます。</p>
+  <div class="grid" id="mapBox"></div>
+  <div class="row" style="margin-top:10px">
+    <label>1か所の定員 <input type="number" id="cfgCap" value="30" min="2" step="1" style="width:70px"></label>
+    <label>兵数の刻み <input type="number" id="cfgStep" value="50000" min="10000" step="10000"></label>
+    <label>HUBの優先度 <input type="number" id="cfgHub" value="1.3" min="1" max="3" step="0.1" style="width:70px"></label>
+    <label>T13以上の上限 <input type="number" id="cfgT13" value="400000" min="0" step="50000"></label>
+    <label>T12の上限 <input type="number" id="cfgT12" value="300000" min="0" step="50000"></label>
+    <label>T11の上限 <input type="number" id="cfgT11" value="200000" min="0" step="50000"></label>
+    <label>T10以下の上限 <input type="number" id="cfgT10" value="150000" min="0" step="50000"></label>
+  </div>
+  <p class="mu">HUBの優先度：1.0で5か所に均等、数字を上げるとHUBに高ティアが多めに入ります。<br>兵数：副キャプテンは部隊規模MAX。それ以外は、キャプテンのギャザー規模ぎりぎりまで埋めます。全員にまず最低限を割り当て、高いティアから順に、同じティアの人を同じだけ増やします。上の4つの上限まで増やしても余るときは、上限を超えて部隊規模の最大まで増やし、最後の端数は10,000刻みで調整します。</p>
+  <div id="preview" style="margin-top:10px"></div>
+  <button id="btnRun">キャプテンを仮置きして割り振る</button>
+</div>
+
+<div id="result"></div>
+
+<script>
+const SITES=['HUB','東','西','南','北'];
+const TYPES=['ファイター','シューター','ライダー'];
+const TKEY=['fighter','shooter','rider'];
+const TL={full:'フル',first:'1部',second:'2部'};
+const FIELDS=[
+ ['name','ゲーム名',['ゲーム名','名前']],
+ ['guild','所属ギルド（アライアンス）',['ギルド','アライアンス']],
+ ['spec','特化兵種・主力部隊（ティア込み）',['特化','主力部隊']],
+ ['fighter','ファイターでフル進軍可',['ファイター']],
+ ['shooter','シューターでフル進軍可',['シューター']],
+ ['rider','ライダーでフル進軍可',['ライダー']],
+ ['fullText','フル進軍・増援できる兵種（1列にまとまっている場合）',['フルで進軍','増援可能','進軍']],
+ ['squad','部隊規模',['部隊規模']],
+ ['gather','ギャザー規模（ラリー規模）',['ギャザー','ラリー規模']],
+ ['power','部隊戦力',['部隊戦力','戦力']],
+ ['captain','キャプテン可否',['キャプテン']],
+ ['time','参加時間',['参加時間','時間']]
+];
+let headers=[],rows=[],members=[],state=[],capSel=[],dupCount=0,capSort='power';
+const cfg={cap:30,step:50000,hub:1.3,t13:400000,t12:300000,t11:200000,t10:150000};
+const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmt=n=>Number(n).toLocaleString('ja-JP');
+
+function parseCSV(text){
+  text=text.replace(/^\uFEFF/,'');
+  const d=text.split('\n')[0].includes('\t')?'\t':',';
+  const out=[];let row=[],cur='',q=false;
+  for(let i=0;i<text.length;i++){
+    const c=text[i];
+    if(q){ if(c==='"'){ if(text[i+1]==='"'){cur+='"';i++;} else q=false; } else cur+=c; }
+    else if(c==='"') q=true;
+    else if(c===d){row.push(cur);cur='';}
+    else if(c==='\n'||c==='\r'){ if(c==='\r'&&text[i+1]==='\n')i++; row.push(cur);cur='';out.push(row);row=[]; }
+    else cur+=c;
+  }
+  if(cur!==''||row.length){row.push(cur);out.push(row);}
+  return out.filter(r=>r.some(x=>x.trim()!==''));
+}
+function num(s){
+  if(s==null)return 0;
+  s=String(s).replace(/[,，\s]/g,'').replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-65248));
+  const m=s.match(/-?[\d.]+/); if(!m)return 0;
+  let v=parseFloat(m[0]);
+  if(/億/.test(s))v*=1e8; else if(/万/.test(s))v*=1e4; else if(/m/i.test(s))v*=1e6; else if(/k/i.test(s))v*=1e3;
+  return Math.round(v);
+}
+const isTrue=s=>/^(true|1|yes|y|○|〇|◯|✓|✔|☑|はい|可|ok)$/i.test(String(s==null?'':s).trim());
+function parseType(s){
+  const t=String(s||'');
+  for(const x of TYPES) if(t.includes(x)) return x;
+  const l=t.toLowerCase();
+  if(l.includes('fighter'))return TYPES[0];
+  if(l.includes('shooter'))return TYPES[1];
+  if(l.includes('rider'))return TYPES[2];
+  return '';
+}
+const specOf=m=>m.type||TYPES.find(t=>m.ok[t])||'';
+
+function guess(){
+  const map={},used=new Set();
+  FIELDS.forEach(([key,,kws])=>{
+    let idx=-1;
+    headers.forEach((h,i)=>{
+      if(idx>=0)return;
+      if(TKEY.includes(key)&&h.includes('特化'))return;
+      if(key==='fullText'&&TYPES.some(t=>h.includes(t)))return;
+      if(!TKEY.includes(key)&&used.has(i))return;
+      if(kws.some(k=>h.includes(k)))idx=i;
+    });
+    map[key]=idx; if(idx>=0)used.add(idx);
+  });
+  return map;
+}
+function buildMembers(map){
+  members=rows.map((r,i)=>{
+    const g=k=>map[k]>=0?String(r[map[k]]==null?'':r[map[k]]).trim():'';
+    const specRaw=g('spec');
+    const tm=specRaw.match(/T\s*(\d+)/i)||specRaw.match(/(\d+)/);
+    const fullTxt=g('fullText');
+    const ok={};
+    TYPES.forEach((t,k)=>{ ok[t]=isTrue(g(TKEY[k]))||(fullTxt!==''&&(fullTxt.includes(t)||/すべて|全て|全部/.test(fullTxt))); });
+    const sp=parseType(specRaw); if(sp)ok[sp]=true;
+    const tr=g('time');
+    let time='full';
+    if(/1部|前半/.test(tr))time='first'; else if(/2部|後半/.test(tr))time='second';
+    return {id:0,name:g('name'),guild:g('guild'),specRaw,type:parseType(specRaw),tier:tm?+tm[1]:0,ok,
+      squad:num(g('squad')),gather:num(g('gather')),power:num(g('power')),cap:isTrue(g('captain')),time};
+  }).filter(m=>m.name!=='');
+  const seen=new Map();members.forEach(m=>seen.set(m.name,m));
+  dupCount=members.length-seen.size;members=[...seen.values()];
+  members.forEach((m,i)=>m.id=i);
+}
+// ティアごとの標準の送り兵数（部隊規模が足りない人は、その人の最大まで）
+function tierAmt(m){
+  const t=m.tier>=13?cfg.t13:m.tier===12?cfg.t12:m.tier===11?cfg.t11:cfg.t10;
+  return Math.min(t,Math.floor(m.squad/10000)*10000);
+}
+const baseAmt=tierAmt;
+
+const fullAmt=m=>Math.floor(m.squad/10000)*10000;
+function trim(s){
+  const vice=s.viceId;
+  // 副キャプテンは部隊規模MAX。それ以外は、まず全員に最低限を割り当てる
+  s.members.forEach(x=>{const m=members[x.id];x.amt=x.id===vice?m.squad:Math.min(cfg.step,fullAmt(m));});
+  if(s.captainId==null)return;
+  const target=members[s.captainId].gather;
+  if(!target)return;
+  let budget=target-s.members.reduce((a,x)=>a+x.amt,0);
+  if(budget<=0)return;
+  const others=s.members.filter(x=>x.id!==vice);
+  const tiers=[...new Set(others.map(x=>members[x.id].tier))].sort((a,b)=>b-a);
+  // 高いティアのグループから順に、同じティアの人を同じだけ増やす（低いティアは高いティアより多くしない）
+  const raise=(capFn,step)=>{
+    tiers.forEach(t=>{
+      const grp=others.filter(x=>members[x.id].tier===t);
+      const higher=others.filter(x=>members[x.id].tier>t);
+      for(;;){
+        const lim=higher.length?Math.max(...higher.map(x=>x.amt)):Infinity;
+        let cost=0;const plan=[];
+        grp.forEach(x=>{
+          const to=Math.min(capFn(members[x.id]),x.amt+step,Math.max(lim,x.amt));
+          if(to>x.amt){plan.push([x,to]);cost+=to-x.amt;}
+        });
+        if(!plan.length||cost>budget)break;
+        plan.forEach(([x,to])=>x.amt=to);
+        budget-=cost;
+      }
+    });
+  };
+  raise(tierAmt,cfg.step);          // 1) ティアごとの上限まで（50,000刻み）
+  raise(fullAmt,cfg.step);          // 2) まだ余るなら、部隊規模の最大まで（50,000刻み）
+  raise(fullAmt,10000);             // 3) さらに余るなら、10,000刻みで
+  // 4) 最後の端数は、高いティアの人から10,000ずつ
+  const order=[...others].sort((a,b)=>members[b.id].tier-members[a.id].tier||members[b.id].power-members[a.id].power);
+  for(let moved=true;moved&&budget>=10000;){
+    moved=false;
+    for(const x of order){
+      if(budget<10000)break;
+      const m=members[x.id];
+      const hi=others.filter(y=>members[y.id].tier>m.tier);
+      const lim=hi.length?Math.max(...hi.map(y=>y.amt)):Infinity;
+      if(x.amt+10000<=fullAmt(m)&&x.amt+10000<=Math.max(lim,x.amt)){x.amt+=10000;budget-=10000;moved=true;}
+    }
+  }
+}
+function allocate(capIds){
+  const byId=id=>members[id];
+  const sites=SITES.map((n,i)=>({name:n,captainId:capIds[i]==null||capIds[i]===''?null:+capIds[i],viceId:null,members:[]}));
+  const capSet=new Set(sites.map(s=>s.captainId).filter(x=>x!=null));
+  const pool=new Set(members.filter(m=>m.time!=='second'&&!capSet.has(m.id)).map(m=>m.id));
+  const specs=sites.map(s=>s.captainId==null?'':specOf(byId(s.captainId)));
+  const free=s=>cfg.cap-1-s.members.length;
+  const fullSum=sites.map(()=>0);
+  const tw=m=>Math.pow(1.3,m.tier-10);
+  const add=(i,m)=>{sites[i].members.push({id:m.id,amt:0});fullSum[i]+=tw(m)*Math.floor(m.squad/10000)*10000;pool.delete(m.id);};
+  sites.forEach((s,i)=>{
+    if(s.captainId==null||!specs[i])return;
+    const cand=[...pool].map(byId).filter(m=>m.type===specs[i]).sort((a,b)=>b.power-a.power)[0];
+    if(cand){s.viceId=cand.id;add(i,cand);}
+  });
+  const elig=m=>sites.map((x,i)=>i).filter(i=>sites[i].captainId!=null&&specs[i]&&m.ok[specs[i]]);
+  const load=i=>fullSum[i]/(Math.max(byId(sites[i].captainId).gather,1)*(i===0?cfg.hub:1));
+  [...pool].map(byId).sort((a,b)=>b.tier-a.tier||b.power-a.power).forEach(m=>{
+    const c=elig(m).filter(i=>free(sites[i])>0);
+    if(!c.length)return;
+    c.sort((a,b)=>load(a)-load(b)||a-b);
+    add(c[0],m);
+  });
+  // 1部だけの人は待機にしない：兵種や定員の条件で入れなかった人も、どこかに入れる（警告表示は出る）
+  const idx=sites.map((x,i)=>i).filter(i=>sites[i].captainId!=null);
+  [...pool].map(byId).filter(m=>m.time==='first').sort((a,b)=>b.tier-a.tier||b.power-a.power).forEach(m=>{
+    let c=elig(m);
+    if(!c.length)c=idx.filter(i=>free(sites[i])>0);
+    if(!c.length)c=idx;
+    if(!c.length)return;
+    const open=c.filter(i=>free(sites[i])>0);
+    if(open.length)c=open;
+    c.sort((a,b)=>load(a)-load(b)||a-b);
+    add(c[0],m);
+  });
+  sites.forEach(trim);
+  return sites;
+}
+function defaultCaptains(){
+  const cands=members.filter(m=>m.cap&&m.time!=='second').sort((a,b)=>b.power-a.power);
+  let pick=cands.slice(0,5);
+  // 3兵種それぞれ、最低1か所はキャプテンにする。いない兵種があれば、
+  // 同じ兵種が複数いる下位のキャプテンを、その兵種の最上位候補と入れ替える
+  TYPES.forEach(t=>{
+    if(pick.some(m=>specOf(m)===t))return;
+    const cand=cands.find(m=>!pick.includes(m)&&specOf(m)===t);
+    if(!cand)return;
+    for(let i=pick.length-1;i>=1;i--){
+      if(pick.filter(m=>specOf(m)===specOf(pick[i])).length>1){pick[i]=cand;break;}
+    }
+  });
+  pick.sort((a,b)=>b.power-a.power);
+  return SITES.map((_,i)=>pick[i]?pick[i].id:'');
+}
+
+/* ---------- UI ---------- */
+function loadText(text){
+  const t=parseCSV(text);
+  if(t.length<2){alert('データが読み取れませんでした。ヘッダー行と、1行以上のデータが必要です。');return;}
+  headers=t[0].map(h=>h.trim()); rows=t.slice(1);
+  const map=guess();
+  document.getElementById('mapBox').innerHTML=FIELDS.map(([key,label])=>
+    `<div><label>${label}</label><select id="map_${key}"><option value="-1">（なし）</option>${
+      headers.map((h,i)=>`<option value="${i}" ${map[key]===i?'selected':''}>${esc(h)||'(列'+(i+1)+')'}</option>`).join('')}</select></div>`).join('');
+  document.getElementById('s2').hidden=false;
+  document.querySelectorAll('#mapBox select').forEach(s=>s.onchange=showPreview);
+  showPreview();
+}
+function readMap(){const m={};FIELDS.forEach(([k])=>m[k]=+document.getElementById('map_'+k).value);return m;}
+function showPreview(){
+  buildMembers(readMap());
+  const c={full:0,first:0,second:0};members.forEach(m=>c[m.time]++);
+  const capN=members.filter(m=>m.cap).length;
+  const sample=members.slice(0,4).map(m=>`<tr><td>${esc(m.name)}</td><td>${esc(m.specRaw)} → ${m.type||'?'} T${m.tier}</td><td>${TYPES.filter(t=>m.ok[t]).join('/')||'なし'}</td><td>${fmt(m.squad)}</td><td>${fmt(m.gather)}</td><td>${fmt(m.power)}</td><td>${m.cap?'○':''}</td><td>${TL[m.time]}</td></tr>`).join('');
+  document.getElementById('preview').innerHTML=`<p>${members.length}人（フル${c.full} / 1部${c.first} / 2部${c.second}）、キャプテン可 ${capN}人</p>${dupCount?`<p class="warn">同じ名前の回答が${dupCount}件あったので、後の回答を使っています。</p>`:''}
+  <div class="scroll"><table><tr><th>名前</th><th>特化の読み取り</th><th>フル進軍可</th><th>部隊規模</th><th>ギャザー</th><th>戦力</th><th>キャプテン</th><th>時間</th></tr>${sample}</table></div>
+  <p class="mu">読み取り結果の先頭4人です。おかしければ列の対応を直してください。</p>`;
+}
+function runAll(){
+  cfg.cap=Math.max(2,+document.getElementById('cfgCap').value||30);
+  cfg.step=Math.max(10000,+document.getElementById('cfgStep').value||50000);
+  cfg.hub=Math.min(3,Math.max(1,+document.getElementById('cfgHub').value||1.3));
+  const rd=(id,d)=>{const v=num(document.getElementById(id).value);return v>0?v:d;};
+  cfg.t13=rd('cfgT13',400000);cfg.t12=rd('cfgT12',300000);cfg.t11=rd('cfgT11',200000);cfg.t10=rd('cfgT10',150000);
+  buildMembers(readMap());
+  capSel=defaultCaptains();
+  state=allocate(capSel);
+  render();
+  document.getElementById('result').scrollIntoView({behavior:'smooth'});
+}
+function confirmCaptains(){
+  const sel=SITES.map((_,i)=>document.getElementById('capSel'+i).value);
+  const ids=sel.filter(x=>x!=='');
+  if(new Set(ids).size!==ids.length){alert('同じ人を複数の場所のキャプテンにはできません。');return;}
+  capSel=sel; state=allocate(capSel); render();
+}
+function swapSites(){
+  const a=+document.getElementById('swA').value,b=+document.getElementById('swB').value;
+  if(a===b)return;
+  ['captainId','viceId','members'].forEach(k=>{const t=state[a][k];state[a][k]=state[b][k];state[b][k]=t;});
+  const t=capSel[a];capSel[a]=capSel[b];capSel[b]=t;
+  render();
+}
+function removeEverywhere(id){
+  state.forEach(s=>{s.members=s.members.filter(x=>x.id!==id);if(s.viceId===id)s.viceId=null;});
+}
+function moveMember(id,to){
+  const from=state.findIndex(s=>s.members.some(x=>x.id===id));
+  removeEverywhere(id);
+  if(to!==''&&to!=='w')state[+to].members.push({id,amt:0});
+  // 動かした2か所は、ギャザー規模に合わせて兵数を自動で調整し直す
+  if(from>=0)trim(state[from]);
+  if(to!==''&&to!=='w')trim(state[+to]);
+  render();
+}
+function setAmt(i,id,v){const x=state[i].members.find(x=>x.id===id);if(x)x.amt=Math.max(0,num(v));render();}
+function setVice(i,id){
+  const s=state[i],old=s.viceId;
+  s.viceId=id;
+  trim(s);
+  render();
+}
+function retrim(i){trim(state[i]);render();}
+
+function timeNote(m){return m.time==='full'?'':` <span class="tag">${TL[m.time]}</span>`;}
+function capOptions(sel,ex){
+  ex=ex||new Set();
+  const c=members.filter(m=>m.cap&&!ex.has(String(m.id))).sort((a,b)=>capSort==='gather'?(b.gather-a.gather||b.power-a.power):(b.power-a.power||b.gather-a.gather));
+  return `<option value="">（なし）</option>`+c.map(m=>`<option value="${m.id}" ${String(sel)===String(m.id)?'selected':''}>${esc(m.name)}｜${specOf(m)||'?'} T${m.tier}｜戦力${fmt(m.power)}｜ギャザー${fmt(m.gather)}｜${TL[m.time]}</option>`).join('');
+}
+function otherCaps(i){
+  return new Set(capSel.filter((v,k)=>k!==i&&v!==''&&v!=null).map(String));
+}
+function refreshCapOptions(){
+  const cur=SITES.map((_,i)=>document.getElementById('capSel'+i).value);
+  SITES.forEach((_,i)=>{
+    const ex=new Set(cur.filter((v,k)=>k!==i&&v!=='').map(String));
+    document.getElementById('capSel'+i).innerHTML=capOptions(cur[i],ex);
+  });
+}
+function setCapSort(v){capSort=v;refreshCapOptions();}
+function missingTypes(){
+  const have=new Set(capSel.filter(v=>v!==''&&v!=null).map(v=>specOf(members[+v])));
+  return TYPES.filter(t=>!have.has(t));
+}
+function capSection(){
+  const miss=missingTypes();
+  const missHtml=miss.length?`<p class="warn">⚠ ${miss.join('・')}のキャプテンがいません（各兵種に最低1か所は置く方針です）</p>`:'';
+  return `<div class="card"><h2>キャプテン</h2>${missHtml}
+  <p class="mu">戦力上位5人を仮置きしています。変えたい場合は選び直して「確定して割り振り直す」を押してください。</p>
+  <p>候補の並び順：<select onchange="setCapSort(this.value)"><option value="power" ${capSort==='power'?'selected':''}>戦力が高い順</option><option value="gather" ${capSort==='gather'?'selected':''}>ギャザー規模が大きい順</option></select></p>
+  <div class="grid">${SITES.map((n,i)=>`<div><label>${n}</label><select id="capSel${i}" onchange="refreshCapOptions()">${capOptions(capSel[i],otherCaps(i))}</select></div>`).join('')}</div>
+  <button onclick="confirmCaptains()">確定して割り振り直す</button></div>`;
+}
+function swapSection(){
+  const o=(d)=>SITES.map((n,i)=>`<option value="${i}" ${i===d?'selected':''}>${n}</option>`).join('');
+  return `<div class="card"><h2>場所ごと入れ替え</h2><div class="row"><select id="swA">${o(1)}</select> と <select id="swB">${o(2)}</select> を<button class="sub" onclick="swapSites()">丸ごと入れ替える</button></div></div>`;
+}
+function moveSel(id,cur){
+  return `<select onchange="moveMember(${id},this.value)">${cur===''?'<option value="">移動先…</option>':''}<option value="w" ${cur==='w'?'selected':''}>待機にする</option>${SITES.map((n,i)=>`<option value="${i}" ${String(cur)===String(i)?'selected':''}>${n}</option>`).join('')}</select>`;
+}
+function tierSummary(s){
+  const cnt={};
+  [s.captainId,...s.members.map(x=>x.id)].forEach(id=>{const t=members[id].tier;cnt[t]=(cnt[t]||0)+1;});
+  return Object.keys(cnt).map(Number).sort((a,b)=>b-a).map(t=>'T'+t+'×'+cnt[t]).join(' ')||'-';
+}
+function siteCard(i){
+  const s=state[i];
+  if(s.captainId==null)return `<div class="card"><h3>${s.name}</h3><p class="warn">キャプテン未設定</p></div>`;
+  const c=members[s.captainId],spec=specOf(c);
+  const total=s.members.reduce((a,x)=>a+x.amt,0);
+  const diff=total-c.gather,count=1+s.members.length;
+  const warns=[];
+  if(count>cfg.cap)warns.push(`定員オーバー（${count}/${cfg.cap}）`);
+  if(c.gather&&total>c.gather)warns.push(`ギャザー規模を${fmt(diff)}超えています`);
+  if(c.time==='second')warns.push('キャプテンが2部のみです');
+  const ng=s.members.filter(x=>spec&&!members[x.id].ok[spec]).map(x=>members[x.id].name);
+  if(ng.length)warns.push(`${spec}でフル進軍できない人：${ng.join('、')}`);
+  const list=[...s.members].sort((a,b)=>(b.id===s.viceId)-(a.id===s.viceId)||members[b.id].power-members[a.id].power);
+  const body=list.map(x=>{
+    const m=members[x.id],isV=x.id===s.viceId,bad=spec&&!m.ok[spec];
+    return `<tr><td>${isV?'<b>副</b>':''}</td><td class="${bad?'warn':''}">${esc(m.name)}${timeNote(m)}</td><td>${esc(m.guild)}</td><td>${esc(m.specRaw)}</td><td>${fmt(m.power)}</td>
+    <td>${isV?'<span class="tag">MAX</span> ':''}<input type="number" step="10000" min="0" value="${x.amt}" onchange="setAmt(${i},${m.id},this.value)"> <span class="mu ${x.amt>m.squad?'warn':''}">/${fmt(m.squad)}</span></td>
+    <td><input type="radio" name="vice${i}" ${isV?'checked':''} onchange="setVice(${i},${m.id})"></td><td>${moveSel(m.id,i)}</td></tr>`;
+  }).join('');
+  return `<div class="card"><h3>${s.name}　<span class="tag">${spec||'特化不明'}</span></h3>
+  <p>キャプテン：<b>${esc(c.name)}</b>${timeNote(c)}（${esc(c.specRaw)}／戦力${fmt(c.power)}）</p>
+  <p>人数 ${count}/${cfg.cap}　送る合計 <b>${fmt(total)}</b> ／ ギャザー規模 ${fmt(c.gather)}　<span class="${diff>0?'warn':'ok'}">差 ${diff>0?'+':''}${fmt(diff)}</span></p>
+  <p class="mu">ティア構成：${tierSummary(s)}</p>
+  ${warns.map(w=>`<p class="warn">⚠ ${w}</p>`).join('')}
+  <div class="scroll"><table><tr><th>副</th><th>名前</th><th>ギルド</th><th>特化</th><th>戦力</th><th>送る兵数 / 最大</th><th>副に</th><th>移動</th></tr>${body}</table></div>
+  <button class="sub" onclick="retrim(${i})">この場所の兵数を自動で調整し直す</button></div>`;
+}
+function waitingSection(){
+  const placed=new Set();
+  state.forEach(s=>{if(s.captainId!=null)placed.add(s.captainId);s.members.forEach(x=>placed.add(x.id));});
+  const w=members.filter(m=>!placed.has(m.id)).sort((a,b)=>(a.time==='second')-(b.time==='second')||b.power-a.power);
+  const body=w.map(m=>`<tr><td>${esc(m.name)}${timeNote(m)}</td><td>${esc(m.guild)}</td><td>${esc(m.specRaw)}</td><td>${TYPES.filter(t=>m.ok[t]).join('/')||'なし'}</td><td>${fmt(m.power)}</td><td>${fmt(m.squad)}</td><td>${m.cap?'○':''}</td><td>${moveSel(m.id,'')}</td></tr>`).join('');
+  return `<div class="card"><h2>待機（${w.length}人）</h2><p class="mu">2部のみの人と、手動で外した人です。1部のみの人は必ずどこかに入ります。</p>
+  <div class="scroll"><table><tr><th>名前</th><th>ギルド</th><th>特化</th><th>フル進軍可</th><th>戦力</th><th>部隊規模</th><th>キャプテン可</th><th>配置</th></tr>${body}</table></div></div>`;
+}
+function secondSection(){
+  const seconds=members.filter(m=>m.time==='second'),usedS=new Set();
+  const capC=seconds.filter(m=>m.cap).sort((a,b)=>b.power-a.power);
+  const lines=state.map(s=>{
+    if(s.captainId==null)return '';
+    const c=members[s.captainId];let spec=specOf(c),t=`<b>${s.name}</b>：`;
+    if(c.time==='first'){
+      const cand=capC.find(m=>!usedS.has(m.id));
+      if(cand){usedS.add(cand.id);spec=specOf(cand)||spec;t+=`後半キャプテン候補 ${esc(cand.name)}（${specOf(cand)} 戦力${fmt(cand.power)} ギャザー${fmt(cand.gather)}）`;}
+      else t+='後半キャプテン候補なし';
+    }else t+='キャプテンは継続';
+    const v=s.viceId!=null?members[s.viceId]:null;
+    if(!v||v.time==='first'){
+      const cand=seconds.filter(m=>!usedS.has(m.id)&&specOf(m)===spec).sort((a,b)=>b.power-a.power)[0];
+      if(cand){usedS.add(cand.id);t+=`　／　後半副キャプテン候補 ${esc(cand.name)}（${specOf(cand)} 戦力${fmt(cand.power)}）`;}
+      else t+='　／　後半副キャプテン候補なし';
+    }else t+='　／　副キャプテンは継続';
+    return `<p>${t}</p>`;
+  }).join('');
+  return `<div class="card"><h2>後半の交代案</h2><p class="mu">前半だけの人が役を持っている場所について、2部の人から候補を出しています。実際の入れ替えは待機から手動でお願いします。</p>${lines}</div>`;
+}
+function makeText(){
+  return state.map(s=>{
+    if(s.captainId==null)return '';
+    const c=members[s.captainId];
+    const v=s.viceId!=null?members[s.viceId]:null;
+    const list=[...s.members].sort((a,b)=>(b.id===s.viceId)-(a.id===s.viceId)||members[b.id].power-members[a.id].power);
+    return `【${s.name}】${specOf(c)}\nキャプテン：${c.name}\n副キャプテン：${v?v.name:'なし'}\n`+list.map((x,k)=>`${k+1}. ${members[x.id].name}　${fmt(x.amt)}`).join('\n');
+  }).filter(Boolean).join('\n\n');
+}
+function exportSection(){
+  return `<div class="card"><h2>テキスト出力</h2><textarea id="exportBox" readonly style="min-height:200px">${esc(makeText())}</textarea>
+  <button onclick="copyText()">コピー</button></div>`;
+}
+function copyText(){
+  const t=document.getElementById('exportBox');t.select();
+  if(navigator.clipboard)navigator.clipboard.writeText(t.value).catch(()=>document.execCommand('copy'));else document.execCommand('copy');
+}
+function render(){
+  document.getElementById('result').innerHTML=capSection()+swapSection()+SITES.map((_,i)=>siteCard(i)).join('')+waitingSection()+secondSection()+exportSection();
+}
+if(typeof document!=='undefined'){
+  document.getElementById('btnLoad').onclick=()=>loadText(document.getElementById('paste').value);
+  document.getElementById('btnRun').onclick=runAll;
+  document.getElementById('file').onchange=e=>{
+    const f=e.target.files[0];if(!f)return;
+    const r=new FileReader();r.onload=()=>{document.getElementById('paste').value=r.result;loadText(r.result);};r.readAsText(f);
+  };
+}
+</script>
+</body>
+</html>
