@@ -38,6 +38,7 @@ summary{font-size:16px;font-weight:700;color:var(--ac);cursor:pointer;padding:4p
 input.here{width:22px;height:22px}
 .out td{opacity:.45}
 .btnlink{display:inline-block;background:var(--ac);color:#06223a;border-radius:6px;padding:8px 14px;font-weight:700;text-decoration:none}
+#viewBar{position:sticky;top:0;z-index:5;padding:6px 0;background:var(--bg,#15161a)}
 </style>
 </head>
 <body>
@@ -65,6 +66,7 @@ input.here{width:22px;height:22px}
     <li>来た人の「来た」にチェック</li>
     <li>来ない人がいたら「来てない人を外して兵数を調整」</li>
     <li>メンバーや場所の入れ替えもできます</li>
+    <li>「前半だけ」「後半だけ」「全部」で表示を切り替えられます</li>
   </ul>
   <h3>5. 後半（23時〜翌3時）</h3>
   <p>「後半の配置」で、後半キャプテンと蓋係を確認します。蓋係は一番最後にMAXで送ります。</p>
@@ -450,6 +452,7 @@ function refill(i){
 function clearResult(){
   state=[];capSel=[];viceSel=[];gen=newGen();here=new Set();lateCap={};lateAt={};lidSel={};
   document.getElementById('roles').innerHTML='';
+  document.getElementById('roles').hidden=false;
   document.getElementById('result').innerHTML='';
 }
 function setMode(v){
@@ -741,8 +744,17 @@ function copy(text,btn){
 }
 function copyAll(kind,btn){copy(makeText(kind),btn);}
 function copySite(kind,i,btn){copy(HEAD[kind]+'\n\n'+siteText(kind,i),btn);}
+let view='all';  // 表示の切り替え（この端末だけ。お部屋では共有しない）
+function viewBar(){
+  return `<div class="tabs" id="viewBar">${[['front','前半だけ'],['late','後半だけ'],['all','全部']].map(([v,l])=>`<button class="${view===v?'on':''}" onclick="setView('${v}')">${l}</button>`).join('')}</div>`;
+}
+function setView(v){
+  view=v;
+  render();
+  document.getElementById('viewBar').scrollIntoView();
+}
 function exportSection(){
-  return [['front','前半（19時〜23時）'],['late','後半（23時〜翌3時）']].map(([k,label])=>`<div class="card"><h2>コピー：${label}</h2>
+  return [['front','前半（19時〜23時）'],['late','後半（23時〜翌3時）']].filter(([k])=>view==='all'||view===k).map(([k,label])=>`<div class="card"><h2>コピー：${label}</h2>
   <button onclick="copyAll('${k}',this)">全部コピー</button>${SITES.map((n,i)=>state[i].captainId==null?'':`<button class="sub" onclick="copySite('${k}',${i},this)">${n}</button>`).join('')}
   <textarea id="export_${k}" readonly style="min-height:200px">${esc(makeText(k))}</textarea></div>`).join('');
 }
@@ -751,7 +763,11 @@ function render(){
   capSel=state.map(s=>s.captainId==null?'':String(s.captainId));
   viceSel=state.map(s=>s.viceId==null?'':String(s.viceId));
   renderRoles();
-  document.getElementById('result').innerHTML=balanceSection()+swapSection()+SITES.map((_,i)=>siteCard(i)).join('')+waitingSection()+secondSection()+exportSection();
+  const front=view!=='late',late=view!=='front';
+  document.getElementById('roles').hidden=!front;
+  document.getElementById('result').innerHTML=viewBar()
+    +(front?balanceSection()+swapSection()+SITES.map((_,i)=>siteCard(i)).join('')+waitingSection():'')
+    +(late?secondSection():'')+exportSection();
 }
 async function loadUrl(){
   const u=document.getElementById('sheetUrl').value.trim();
