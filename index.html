@@ -180,7 +180,7 @@ const FIELDS=[
  ['shooter','シューターでフル進軍可',['シューター']],
  ['rider','ライダーでフル進軍可',['ライダー']],
  ['fullText','フル進軍・増援できる兵種（1列にまとまっている場合）',['フルで進軍','増援可能','進軍']],
- ['squad','部隊規模',['部隊規模']],
+ ['squad','部隊規模',['部隊規模','進軍規模']],
  ['gather','ギャザー規模（ラリー規模）',['ギャザー','ラリー規模']],
  ['power','部隊戦力',['部隊戦力','戦力']],
  ['captain','キャプテン可否',['キャプテン']],
@@ -236,7 +236,7 @@ function guess(){
     headers.forEach((h,i)=>{
       if(idx>=0)return;
       if(TKEY.includes(key)&&h.includes('特化'))return;
-      if(key==='fullText'&&TYPES.some(t=>h.includes(t)))return;
+      if(key==='fullText'&&(h.includes('規模')||TYPES.some(t=>h.includes(t))))return;
       if(!TKEY.includes(key)&&used.has(i))return;
       if(kws.some(k=>h.includes(k)))idx=i;
     });
@@ -244,21 +244,40 @@ function guess(){
   });
   return map;
 }
+// 「主力部隊のティアと種類」が兵種ごとに3列に分かれているフォーム用
+function typeColumns(){
+  const list=headers.map((h,i)=>{
+    if(!h.includes('主力部隊'))return null;
+    const type=/fighter|ファイター|歩兵/i.test(h)?TYPES[0]:/shooter|シューター|射手/i.test(h)?TYPES[1]:/rider|ライダー|騎兵/i.test(h)?TYPES[2]:'';
+    return type?{i,type}:null;
+  }).filter(Boolean);
+  return list.length>1?list:[];
+}
+// 部隊規模・ギャザー規模は「3.000.000」や「409.5」のような書き方も読む
+function sizeNum(s){
+  let t=String(s==null?'':s).trim();
+  if(/^\d{1,3}(\.\d{3})+$/.test(t))t=t.replace(/\./g,'');
+  const v=num(t);
+  return v>0&&v<10000?v*1000:v;
+}
 function buildMembers(map){
+  const cols=typeColumns();
   members=rows.map((r,i)=>{
     const g=k=>map[k]>=0?String(r[map[k]]==null?'':r[map[k]]).trim():'';
-    const specRaw=g('spec');
-    const tierRaw=g('tier').replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-65248));
+    const filled=cols.map(c=>({type:c.type,tier:+((String(r[c.i]||'').match(/\d+/)||[0])[0])})).filter(x=>x.tier).sort((a,b)=>b.tier-a.tier);
+    const specRaw=cols.length?(filled[0]?`T${filled[0].tier}${filled[0].type}`:''):g('spec');
+    const tierRaw=(cols.length?'':g('tier')).replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-65248));
     const tm=tierRaw.match(/(\d+)/)||specRaw.match(/T\s*(\d+)/i)||specRaw.match(/(\d+)/);
     const fullTxt=g('fullText');
     const ok={};
     TYPES.forEach((t,k)=>{ ok[t]=isTrue(g(TKEY[k]))||(fullTxt!==''&&(fullTxt.includes(t)||/すべて|全て|全部/.test(fullTxt))); });
     const sp=parseType(specRaw); if(sp)ok[sp]=true;
+    filled.forEach(x=>ok[x.type]=true);
     const tr=g('time');
     let time='full';
-    if(/1部|前半/.test(tr))time='first'; else if(/2部|後半/.test(tr))time='second';
+    if(/1部|前半|shift\s*1/i.test(tr))time='first'; else if(/2部|後半|shift\s*2/i.test(tr))time='second';
     return {id:0,name:g('name'),guild:g('guild'),specRaw,type:parseType(specRaw),tier:tm?+tm[1]:0,ok,
-      squad:num(g('squad')),gather:num(g('gather')),power:mode==='power'?num(g('power')):0,cap:isTrue(g('captain')),time};
+      squad:sizeNum(g('squad')),gather:sizeNum(g('gather')),power:mode==='power'?num(g('power')):0,cap:isTrue(g('captain')),time};
   }).filter(m=>m.name!=='');
   const seen=new Map();members.forEach(m=>seen.set(m.name,m));
   dupCount=members.length-seen.size;members=[...seen.values()];
@@ -550,7 +569,7 @@ function renderRoles(){
   const fields=SITES.map((n,i)=>{
     const spec=capSel[i]===''?'':specOf(members[+capSel[i]]);
     const vices=members.filter(m=>m.time!=='second'&&(!spec||specOf(m)===spec));
-    return `<div><label>${n}　キャプテン</label><select onchange="pickRole('cap',${i},this.value)">${roleOptions(members.filter(m=>m.cap),capSel[i])}</select>
+    return `<div><label>${n}　キャプテン</label><select onchange="pickRole('cap',${i},this.value)">${roleOptions(members.some(m=>m.cap)?members.filter(m=>m.cap):members.filter(m=>m.time!=='second'),capSel[i])}</select>
     <label>${n}　副キャプテン</label><select onchange="pickRole('vice',${i},this.value)">${roleOptions(vices,viceSel[i])}</select></div>`;
   }).join('');
   document.getElementById('roles').innerHTML=`<div class="card"><h2>キャプテン・副キャプテン</h2>
@@ -775,7 +794,10 @@ async function loadUrl(){
   if(!id){alert('Googleスプレッドシートのリンクを貼ってください。');return;}
   const gid=(u.match(/[#?&]gid=(\d+)/)||[])[1];
   const base='https://docs.google.com/spreadsheets/d/'+id;
-  const urls=[base+'/export?format=csv'+(gid?'&gid='+gid:''),base+'/gviz/tq?tqx=out:csv&headers=1'+(gid?'&gid='+gid:'')];
+  // 「ウェブに公開」のリンク（/d/e/…/pubhtml）は専用のCSVアドレスを使う
+  const pub=(u.match(/\/spreadsheets\/d\/e\/([\w-]+)/)||[])[1];
+  const urls=pub?['https://docs.google.com/spreadsheets/d/e/'+pub+'/pub?output=csv'+(gid?'&gid='+gid+'&single=true':'')]
+    :[base+'/export?format=csv'+(gid?'&gid='+gid:''),base+'/gviz/tq?tqx=out:csv&headers=1'+(gid?'&gid='+gid:'')];
   for(const url of urls){
     try{
       const r=await fetch(url);
