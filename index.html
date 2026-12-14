@@ -70,7 +70,20 @@ input.here{width:22px;height:22px}
   <p>「後半の配置」で、後半キャプテンと蓋係を確認します。蓋係は一番最後にMAXで送ります。</p>
   <h3>6. 連絡する</h3>
   <p>「コピー：前半」「コピー：後半」で、全部または場所ごとにコピーしてチャットに貼ります。</p>
-  <p class="mu">配置は、この端末のブラウザに保存されます。次に開いたら「前回の配置とチェックを復元する」で続きから使えます。ほかの人の端末とは共有されません。</p>
+  <h3>何人かで使うとき：お部屋を作る人</h3>
+  <ol>
+    <li>国番号・WK開催日・合言葉（6文字以上）を入れて「お部屋を作る」</li>
+    <li>回答のスプレッドシートを読み込んで割り振る（先に割り振ってから作ってもOK）</li>
+    <li>一緒に管理する人に、このページのURL・国番号・開催日・合言葉を伝える</li>
+  </ol>
+  <p>合言葉は後から確認できないので、控えておいてください。忘れたら、新しい合言葉でお部屋を作り直します。</p>
+  <h3>何人かで使うとき：お部屋に入る人</h3>
+  <ol>
+    <li>教えてもらった国番号・開催日・合言葉を入れて「お部屋に入る」</li>
+    <li>配置が表示されるので、「来た」チェックなどを分担（スプレッドシートの読み込みは不要）</li>
+  </ol>
+  <p>配置を直す人は1人に決めると安心です。「振り分け開始」などで割り振り直すと、全員の画面が作り直されます。同じ端末なら、次に開いたときは自動でお部屋につながります。</p>
+  <p class="mu">お部屋を使わないときは、この端末のブラウザに保存され、「前回の配置とチェックを復元する」で続きから使えます。</p>
   </details>
 </div>
 
@@ -86,6 +99,24 @@ input.here{width:22px;height:22px}
   </ol>
   <p class="mu">自動で列を読み取るため、質問の文言は大きく変えないでください。</p>
   </details>
+</div>
+
+<div class="card">
+  <h2>お部屋（何人かで一緒に使う）</h2>
+  <div id="roomOut">
+    <div class="row">
+      <label>国番号 <input type="text" id="roomCountry" inputmode="numeric" style="width:90px"></label>
+      <label>WK開催日 <input type="date" id="roomDate"></label>
+      <label>合言葉（6文字以上） <input type="password" id="roomPass" autocomplete="off"></label>
+    </div>
+    <button id="btnJoin">お部屋に入る</button><button id="btnMake" class="sub">お部屋を作る</button>
+    <p class="mu">使わなければ、このままで大丈夫です。</p>
+  </div>
+  <div id="roomIn" hidden>
+    <p>お部屋：<b id="roomName"></b></p>
+    <button id="btnLeave" class="sub">退出する</button>
+  </div>
+  <p id="roomMsg" class="mu"></p>
 </div>
 
 <div class="card">
@@ -380,25 +411,34 @@ function showPreview(){
 }
 const pw=h=>mode==='power'?h:'';
 const isManual=()=>mode==='nopower'||document.querySelector('input[name=how]:checked').value==='manual';
+function planData(){return {mode,members,state,cfg,gen,lateCap,lateAt,lidSel};}
 function save(){
-  try{localStorage.setItem(SAVE,JSON.stringify({mode,members,state,cfg,here:[...here],lateCap,lateAt,lidSel}));}catch(e){}
+  try{localStorage.setItem(SAVE,JSON.stringify({...planData(),here:[...here]}));}catch(e){}
+  sendPlan();
 }
 function loadSave(){try{return JSON.parse(localStorage.getItem(SAVE));}catch(e){return null;}}
 function restore(){
   const d=loadSave();if(!d)return;
+  applyData(d,d.here);
+}
+function applyData(d,came){
   rows=[];document.getElementById('s2').hidden=true;
   setMode(d.mode);
-  members=d.members;state=d.state;Object.assign(cfg,d.cfg);here=new Set(d.here);lateCap=d.lateCap||{};lateAt=d.lateAt||{};lidSel=d.lidSel||{};
+  members=d.members;state=d.state;Object.assign(cfg,d.cfg);gen=d.gen||gen;here=new Set(came);lateCap=d.lateCap||{};lateAt=d.lateAt||{};lidSel=d.lidSel||{};
   render();
 }
 function setHere(id,on){
   if(on)here.add(id);else here.delete(id);
-  state.forEach((s,i)=>{const e=document.getElementById('came'+i);if(e)e.textContent=cameCount(s);});
+  showCame();
+  sendHere(id,on);
   save();
+}
+function showCame(){
+  state.forEach((s,i)=>{const e=document.getElementById('came'+i);if(e)e.textContent=cameCount(s);});
 }
 const siteIds=s=>s.captainId==null?[]:[s.captainId,...s.members.map(x=>x.id)];
 const cameCount=s=>`${siteIds(s).filter(id=>here.has(id)).length}/${siteIds(s).length}人`;
-const hereBox=id=>`<input type="checkbox" class="here" ${here.has(id)?'checked':''} onchange="setHere(${id},this.checked)">`;
+const hereBox=id=>`<input type="checkbox" class="here" data-id="${id}" ${here.has(id)?'checked':''} onchange="setHere(${id},this.checked)">`;
 function refill(i){
   const s=state[i];
   const absent=s.members.filter(x=>!here.has(x.id)).map(x=>members[x.id].name);
@@ -408,7 +448,7 @@ function refill(i){
   render();
 }
 function clearResult(){
-  state=[];capSel=[];viceSel=[];here=new Set();lateCap={};lateAt={};lidSel={};
+  state=[];capSel=[];viceSel=[];gen=newGen();here=new Set();lateCap={};lateAt={};lidSel={};
   document.getElementById('roles').innerHTML='';
   document.getElementById('result').innerHTML='';
 }
@@ -428,6 +468,7 @@ function readCfg(){
   cfg.t13=rd('cfgT13',400000);cfg.t12=rd('cfgT12',300000);cfg.t11=rd('cfgT11',200000);cfg.t10=rd('cfgT10',150000);
 }
 function runAll(){
+  if(!isManual()&&!okRebuild())return;
   readCfg();
   clearResult();
   const map=readMap();
@@ -445,7 +486,8 @@ function runAll(){
 }
 function startAssign(){
   if(capSel.every(v=>v==='')){alert('キャプテンを選んでください。');return;}
-  if(state.length&&!confirm('今の配置と兵数の手直しは消えます。振り分け直しますか？'))return;
+  if(room&&remote&&remote.plan){if(!okRebuild())return;}
+  else if(state.length&&!confirm('今の配置と兵数の手直しは消えます。振り分け直しますか？'))return;
   readCfg();
   state=allocate(capSel,viceSel);
   lateCap={};lateAt={};lidSel={};
@@ -741,6 +783,148 @@ function loadXlsx(file){
   sc.onerror=()=>alert('Excelの読み込み部品を取得できませんでした。通信を確認するか、CSVか貼り付けを使ってください。');
   document.head.appendChild(sc);
 }
+// ---- お部屋（Firebase Realtime Database を REST で使う） ----
+const DB='https://wk-assign-default-rtdb.asia-southeast1.firebasedatabase.app';
+const ROOM='wkAssignRoom';
+let room=null,remote=null,stream=null,gen=newGen(),queue=[],sending=false,sentPlan='',seenPlan='';
+function newGen(){return 'g'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);}
+const roomMsg=t=>{document.getElementById('roomMsg').textContent=t;};
+const roomUrl=(key,path='')=>`${DB}/rooms/${key}${path}.json`;
+async function roomKey(name,pass){
+  const enc=new TextEncoder();
+  const base=await crypto.subtle.importKey('raw',enc.encode(pass),'PBKDF2',false,['deriveBits']);
+  const bits=await crypto.subtle.deriveBits({name:'PBKDF2',salt:enc.encode('wk-assign:'+name),iterations:200000,hash:'SHA-256'},base,256);
+  return [...new Uint8Array(bits)].map(b=>b.toString(16).padStart(2,'0')).join('');
+}
+async function api(url,method='GET',body){
+  const r=await fetch(url,{method,body:body===undefined?undefined:JSON.stringify(body)});
+  if(!r.ok)throw new Error(r.status);
+  return r.json();
+}
+function okRebuild(){
+  return !(room&&remote&&remote.plan)||confirm('お部屋の全員の配置と「来た」チェックが作り直されます。よいですか？');
+}
+async function openRoom(make){
+  const country=document.getElementById('roomCountry').value.trim().replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0));
+  const date=document.getElementById('roomDate').value.replace(/-/g,'');
+  const pass=document.getElementById('roomPass').value.trim();
+  if(!/^\d+$/.test(country)||!date){alert('国番号（数字）と開催日を入れてください。');return;}
+  if(pass.length<6){alert('合言葉は6文字以上にしてください。');return;}
+  const name=country+'-'+date;
+  roomMsg('確認しています…');
+  try{
+    const key=await roomKey(name,pass);
+    const data=await api(roomUrl(key));
+    if(make){
+      if(data){roomMsg('');alert('そのお部屋はもうあります。「お部屋に入る」を押してください。');return;}
+      await api(roomUrl(key),'PUT',{room:name});
+    }else{
+      if(!data){roomMsg('');alert('お部屋が見つかりません。国番号・開催日・合言葉を確認してください。');return;}
+      if(data.plan&&state.length&&!confirm('今の画面の配置は、お部屋の配置に置き換わります。よいですか？'))return roomMsg('');
+    }
+    document.getElementById('roomPass').value='';
+    enterRoom({name,key},data||{room:name});
+  }catch(e){roomMsg('つながりませんでした。通信を確認してください。');}
+}
+function enterRoom(r,data){
+  room=r;remote=data;queue=[];sentPlan='';seenPlan='';
+  try{localStorage.setItem(ROOM,JSON.stringify(r));}catch(e){}
+  document.getElementById('roomOut').hidden=true;
+  document.getElementById('roomIn').hidden=false;
+  document.getElementById('roomName').textContent=r.name;
+  document.getElementById('restore').hidden=true;
+  roomMsg('つながりました。');
+  if(data.plan)applyRemote();
+  else if(state.length){sendPlan();here.forEach(id=>sendHere(id,true));}
+  listen();
+}
+function leaveRoom(){
+  if(stream)stream.close();
+  stream=null;room=null;remote=null;queue=[];
+  try{localStorage.removeItem(ROOM);}catch(e){}
+  document.getElementById('roomOut').hidden=false;
+  document.getElementById('roomIn').hidden=true;
+  roomMsg('退出しました。画面の配置はそのまま残っています。');
+}
+function listen(){
+  if(!window.EventSource)return;
+  if(stream)stream.close();
+  stream=new EventSource(roomUrl(room.key));
+  const on=merge=>e=>{
+    const {path,data}=JSON.parse(e.data);
+    const parts=path.split('/').filter(Boolean);
+    const root={r:remote};
+    let o=root,k='r';
+    parts.forEach(p=>{if(!o[k]||typeof o[k]!=='object')o[k]={};o=o[k];k=p;});
+    if(merge){o[k]=o[k]||{};for(const [a,v] of Object.entries(data)){if(v===null)delete o[k][a];else o[k][a]=v;}}
+    else if(data===null)delete o[k];else o[k]=data;
+    remote=root.r||null;
+    applyRemote();
+  };
+  stream.addEventListener('put',on(false));
+  stream.addEventListener('patch',on(true));
+  stream.onopen=()=>{if(!queue.length)roomMsg('つながりました。');};
+  stream.onerror=()=>roomMsg('通信が切れました。つなぎ直しています…');
+}
+function applyRemote(){
+  // 自分の変更を送り終わるまでは、相手の内容で上書きしない
+  if(!room||queue.length)return;
+  if(!remote){roomMsg('お部屋が見つかりません。退出して作り直してください。');return;}
+  const came=g=>Object.keys((remote.here&&remote.here[g])||{}).map(k=>+k.slice(1));
+  if(remote.plan&&remote.plan!==seenPlan){
+    seenPlan=remote.plan;
+    const d=JSON.parse(remote.plan);
+    if(remote.plan!==sentPlan){
+      const y=window.scrollY;
+      sentPlan=remote.plan;
+      gen=d.gen;
+      applyData(d,came(d.gen));
+      sentPlan=JSON.stringify(planData());
+      window.scrollTo(0,y);
+      return;
+    }
+  }
+  if(state.length){
+    here=new Set(came(gen));
+    document.querySelectorAll('input.here').forEach(e=>e.checked=here.has(+e.dataset.id));
+    showCame();
+  }
+}
+function sendPlan(){
+  if(!room||!state.length)return;
+  const plan=JSON.stringify(planData());
+  if(plan===sentPlan)return;
+  sentPlan=plan;
+  queue=queue.filter((q,i)=>q.type!=='plan'||(i===0&&sending));
+  queue.push({type:'plan',path:'',method:'PATCH',body:{plan}});
+  flush();
+}
+function sendHere(id,on){
+  if(!room||!state.length)return;
+  queue.push({type:'here',path:`/here/${gen}/m${id}`,method:on?'PUT':'DELETE',body:on?true:undefined});
+  flush();
+}
+async function flush(){
+  if(sending)return;
+  sending=true;
+  while(room&&queue.length){
+    const q=queue[0],r=room;
+    try{
+      await api(roomUrl(r.key,q.path),q.method,q.body);
+      if(room!==r)break;
+      if(q.type==='plan')seenPlan=q.body.plan;
+      if(queue[0]===q)queue.shift();
+      if(!queue.length)roomMsg('お部屋に保存しました。');
+    }catch(e){
+      roomMsg('保存できませんでした。通信が戻ったら自動で送り直します。');
+      await new Promise(f=>setTimeout(f,3000));
+    }
+  }
+  sending=false;
+  // 送っている間に届いた相手の変更を取りこぼさないよう、最新を読み直す
+  const r=room;
+  if(r)try{const d=await api(roomUrl(r.key));if(room===r&&!queue.length){remote=d;applyRemote();}}catch(e){}
+}
 if(typeof document!=='undefined'){
   document.getElementById('tabPower').onclick=()=>setMode('power');
   document.getElementById('tabNo').onclick=()=>setMode('nopower');
@@ -749,6 +933,16 @@ if(typeof document!=='undefined'){
   document.getElementById('restore').hidden=!loadSave();
   document.getElementById('btnLoad').onclick=()=>loadText(document.getElementById('paste').value);
   document.getElementById('btnRun').onclick=runAll;
+  document.getElementById('btnJoin').onclick=()=>openRoom(false);
+  document.getElementById('btnMake').onclick=()=>openRoom(true);
+  document.getElementById('btnLeave').onclick=leaveRoom;
+  (async()=>{
+    let r=null;try{r=JSON.parse(localStorage.getItem(ROOM));}catch(e){}
+    if(!r)return;
+    roomMsg('お部屋につないでいます…');
+    try{const data=await api(roomUrl(r.key));if(data)enterRoom(r,data);else roomMsg('前のお部屋は見つかりませんでした。');}
+    catch(e){roomMsg('お部屋につながりませんでした。ページを開き直してください。');}
+  })();
   document.getElementById('file').onchange=e=>{
     const f=e.target.files[0];if(!f)return;
     if(/\.xlsx$/i.test(f.name)){loadXlsx(f);return;}
